@@ -40,9 +40,11 @@ private enum DisplayMode {
 private struct AppConfig {
     let appName: String
     let displayName: String
+    let inputMethodName: String
     let targetInputMethodBundleID: String
     let launchAgentID: String
     let modeStateKey: String
+    let autoSwitchKey: String
     let logFileName: String
 }
 
@@ -85,18 +87,22 @@ private struct VersionNumber: Comparable {
 private let appConfig = AppConfig(
     appName: "WeTypeInputIndicator",
     displayName: "微信输入法指示器",
+    inputMethodName: "微信输入法",
     targetInputMethodBundleID: "com.tencent.inputmethod.wetype",
     launchAgentID: "local.wetype-input-indicator",
     modeStateKey: "wetypeModeChinese",
+    autoSwitchKey: "wetypeAutoSwitchToTarget",
     logFileName: "WeTypeInputIndicator.log"
 )
 #else
 private let appConfig = AppConfig(
     appName: "DoubaoInputIndicator",
     displayName: "豆包输入法指示器",
+    inputMethodName: "豆包输入法",
     targetInputMethodBundleID: "com.bytedance.inputmethod.doubaoime",
     launchAgentID: "local.doubao-input-indicator",
     modeStateKey: "doubaoModeChinese",
+    autoSwitchKey: "doubaoAutoSwitchToTarget",
     logFileName: "DoubaoInputIndicator.log"
 )
 #endif
@@ -416,6 +422,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     /// Timestamp of the last key activity (alpha key or shift) for adaptive
     /// poll throttling.
     private var lastKeyActivityAt: CFAbsoluteTime = 0
+
+    /// Timestamp of the last auto-switch-to-target attempt. Used to debounce
+    /// rapid input-source flapping so we don't fight the user when they're
+    /// intentionally cycling sources.
+    private var lastAutoSwitchAttemptAt: CFAbsoluteTime = 0
+    private let autoSwitchCooldown: CFAbsoluteTime = 1.5
 
     private var logDirectoryURL: URL {
         URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Logs", isDirectory: true)
@@ -997,6 +1009,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 markTargetModeUnknown(reason: "target IME re-entered after switching away")
             }
 
+            if !isTargetInputMethodSelected {
+                attemptAutoSwitchToTarget(reason: "source-changed-away")
+            }
+
             updateTitle()
             rebuildMenuIfOpen()
         } else {
@@ -1010,6 +1026,39 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     private func isTargetInputMethod(_ source: InputSourceReader.Source) -> Bool {
         source.bundleID == appConfig.targetInputMethodBundleID || source.id.hasPrefix(appConfig.targetInputMethodBundleID)
+    }
+
+    /// Look up the target IME among system-enabled input sources. Returns nil
+    /// when the IME is not installed or not enabled in System Settings — in
+    /// that case we can't switch to it, so callers stay silent.
+    private func findEnabledTargetInputSource() -> TISInputSource? {
+        guard let raw = TISCreateInputSourceList(nil, false)?.takeRetainedValue()
+                as? [TISInputSource] else {
+            return nil
+        }
+        for source in raw {
+            guard let ptr = TISGetInputSourceProperty(source, kTISPropertyBundleID) else {
+                continue
+            }
+            let bundleID = Unmanaged<AnyObject>.fromOpaque(ptr).takeUnretainedValue() as? String ?? ""
+            if bundleID == appConfig.targetInputMethodBundleID {
+                return source
+            }
+        }
+        return nil
+    }
+
+    private func attemptAutoSwitchToTarget(reason: String) {
+        guard autoSwitchEnabled else { return }
+        guard !isTargetInputMethodSelected else { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - lastAutoSwitchAttemptAt < autoSwitchCooldown { return }
+        guard let target = findEnabledTargetInputSource() else {
+            return
+        }
+        lastAutoSwitchAttemptAt = now
+        let status = TISSelectInputSource(target)
+        log("auto switch reason=\(reason) status=\(status) bundle=\(appConfig.targetInputMethodBundleID)")
     }
 
     private var inputMonitoringUsable: Bool {
@@ -1027,6 +1076,11 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     private var launchAtLoginEnabled: Bool {
         FileManager.default.fileExists(atPath: launchAgentURL.path)
+    }
+
+    private var autoSwitchEnabled: Bool {
+        get { UserDefaults.standard.bool(forKey: appConfig.autoSwitchKey) }
+        set { UserDefaults.standard.set(newValue, forKey: appConfig.autoSwitchKey) }
     }
 
     private var appVersion: String {
@@ -1327,6 +1381,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         menu.addItem(.separator())
 
+        let autoSwitch = NSMenuItem(
+            title: "自动切换到\(appConfig.inputMethodName)",
+            action: #selector(toggleAutoSwitchToTarget),
+            keyEquivalent: ""
+        )
+        autoSwitch.target = self
+        autoSwitch.state = autoSwitchEnabled ? .on : .off
+        menu.addItem(autoSwitch)
+
         let launchAtLogin = NSMenuItem(title: "开机启动", action: #selector(toggleLaunchAtLogin), keyEquivalent: "")
         launchAtLogin.target = self
         launchAtLogin.state = launchAtLoginEnabled ? .on : .off
@@ -1450,6 +1513,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             enableLaunchAtLogin()
         }
         rebuildMenu()
+    }
+
+    @objc private func toggleAutoSwitchToTarget() {
+        autoSwitchEnabled = !autoSwitchEnabled
+        log("auto switch toggled enabled=\(autoSwitchEnabled)")
+        rebuildMenu()
+        if autoSwitchEnabled {
+            attemptAutoSwitchToTarget(reason: "user-just-enabled")
+        }
     }
 
     @objc private func checkForUpdates() {

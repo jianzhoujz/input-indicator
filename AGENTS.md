@@ -14,20 +14,21 @@ Code / Cursor / Codex / Gemini Code Assist / Cline 等）在开始工作前
 ## 1. 项目一句话定位
 
 豆包输入法 / 微信输入法的 macOS 菜单栏中英文状态指示器。**单文件
-Swift 应用**（[Sources/DoubaoInputIndicator.swift](Sources/DoubaoInputIndicator.swift)，约 1700
+Swift 应用**（[Sources/DoubaoInputIndicator.swift](Sources/DoubaoInputIndicator.swift)，约 1940
 行），通过编译期 `-D WETYPE` flag 切出两个产品（豆包版 / 微信版）。
 
 ### 用户视角
 
-菜单栏出现一个 emoji 图标，指示当前 IME 的中英文子状态：
+菜单栏显示一套单色线框图标（18×18 模板图像，随菜单栏明暗自动反色），
+指示当前 IME 的中英文子状态：
 
-| 图标 | 含义 |
+| 状态 | 图标 |
 |---|---|
-| `🇨🇳` | 中文模式 |
-| `🇺🇸` | 英文模式 |
-| `🫥` | 状态未知，需要校准或等待自动校准 |
-| `🤐` | 当前不是目标输入法（豆包/微信），不显示状态 |
-| `🥶` | 输入监控权限未开启 |
+| 中文模式 | 圆角键帽内的「中」 |
+| 英文模式 | 圆角键帽内的「A」 |
+| 状态未知，需要校准或等待自动校准 | 圆角键帽内的「?」 |
+| 当前不是目标输入法（豆包/微信），不显示状态 | 圆角键帽内的「−」 |
+| 输入监控权限未开启 | 圆角键帽内的「!」 |
 
 `LSUIElement` accessory 应用——无 Dock 图标、无主窗口，常驻菜单栏。
 
@@ -74,43 +75,46 @@ input-indicator/
 
 | 行号 | 符号 | 职责 |
 |---|---|---|
-| [L7-L38](Sources/DoubaoInputIndicator.swift#L7) | `enum DisplayMode` | 状态枚举（chinese / english / unknown / nonTarget） + 显示用的 emoji 标题 |
-| [L40-L47](Sources/DoubaoInputIndicator.swift#L40) | `struct AppConfig` | 变体配置：app 名、目标 IME bundle ID、UserDefaults key、日志文件名 |
-| [L49-L82](Sources/DoubaoInputIndicator.swift#L49) | GitHub release 工具 | `VersionNumber` 比较 + 检查更新所需的 URL 常量 |
-| [L84-L102](Sources/DoubaoInputIndicator.swift#L84) | `#if WETYPE` 分支 | **唯一**编译期分歧：豆包 vs 微信的 `appConfig` 实例 |
-| [L104-L131](Sources/DoubaoInputIndicator.swift#L104) | `class InputSourceReader` | `TISCopyCurrentKeyboardInputSource` 的封装，返回当前输入源标识 |
-| [L133-L347](Sources/DoubaoInputIndicator.swift#L133) | `class CandidateWindowMonitor` | 候选窗 / 模式指示器小窗口的扫描与 AX 文本读取（**核心算法在这里**） |
-| [L349-L1694](Sources/DoubaoInputIndicator.swift#L349) | `class AppDelegate` | 状态机、事件监听、菜单构建、权限管理、日志、自启、更新检查 |
-| [L1696-L1699](Sources/DoubaoInputIndicator.swift#L1696) | 入口 | `NSApplication.shared.run()` |
+| [L7-L38](Sources/DoubaoInputIndicator.swift#L7) | `enum DisplayMode` | 状态枚举（chinese / english / unknown / nonTarget）+ 对应图标种类 |
+| [L40-L46](Sources/DoubaoInputIndicator.swift#L40) | `enum StatusIconKind` | 图标种类（含 permissionMissing） |
+| [L48-L153](Sources/DoubaoInputIndicator.swift#L48) | `enum StatusIconRenderer` | 用 `NSBezierPath` 绘制 18×18 单色模板图标 |
+| [L155-L164](Sources/DoubaoInputIndicator.swift#L155) | `struct AppConfig` | 变体配置：app 名、目标 IME bundle ID、UserDefaults key、日志文件名 |
+| [L166-L198](Sources/DoubaoInputIndicator.swift#L166) | GitHub release 工具 | `VersionNumber` 比较 + 检查更新所需的 URL 常量 |
+| [L201-L223](Sources/DoubaoInputIndicator.swift#L201) | `#if WETYPE` 分支 | **唯一**编译期分歧：豆包 vs 微信的 `appConfig` 实例 |
+| [L225-L252](Sources/DoubaoInputIndicator.swift#L225) | `class InputSourceReader` | `TISCopyCurrentKeyboardInputSource` 的封装，返回当前输入源标识 |
+| [L254-L465](Sources/DoubaoInputIndicator.swift#L254) | `class CandidateWindowMonitor` | 候选窗 / 模式指示器小窗口的扫描与 AX 文本读取（**核心算法在这里**） |
+| [L467-L1935](Sources/DoubaoInputIndicator.swift#L467) | `class AppDelegate` | 状态机、事件监听、菜单构建、权限管理、日志、自启、更新检查 |
+| [L1937-L1940](Sources/DoubaoInputIndicator.swift#L1937) | 入口 | `NSApplication.shared.run()` |
 
 ### `CandidateWindowMonitor` 关键方法
 
 | 行号 | 方法 | 用途 |
 |---|---|---|
-| [L189-L247](Sources/DoubaoInputIndicator.swift#L189) | `snapshot(bundleID:indicatorMinSize:indicatorMaxSize:logHandler:)` | 一次扫描，返回候选窗是否可见 + 所有指示器小窗口的 ID 与屏幕矩形 |
-| [L256-L274](Sources/DoubaoInputIndicator.swift#L256) | `cachedFindIMEProcessID(_:)` | PID 5 秒缓存，避免每次都扫 `runningApplications` |
-| [L292-L315](Sources/DoubaoInputIndicator.swift#L292) | `recognizeModeFromIndicatorRect(pid:rect:)` | **窄域 AX 读取**：只读指示器矩形上的 AX 子树，严格匹配单字符「中」「英」 |
-| [L319-L345](Sources/DoubaoInputIndicator.swift#L319) | `collectTexts(from:into:depth:maxDepth:childCap:)` | 受限的 AX 子树文本收集，深度 ≤3、每层 ≤8 子节点 |
+| [L299](Sources/DoubaoInputIndicator.swift#L299) | `snapshot(bundleID:indicatorMinSize:indicatorMaxSize:logHandler:)` | 一次扫描，返回候选窗是否可见 + 所有指示器小窗口的 ID 与屏幕矩形 |
+| [L379](Sources/DoubaoInputIndicator.swift#L379) | `cachedFindIMEProcessID(_:)` | PID 5 秒缓存，避免每次都扫 `runningApplications` |
+| [L413](Sources/DoubaoInputIndicator.swift#L413) | `recognizeModeFromIndicatorRect(pid:rect:)` | **窄域 AX 读取**：只读指示器矩形上的 AX 子树，严格匹配单字符「中」「英」 |
+| [L440](Sources/DoubaoInputIndicator.swift#L440) | `collectTexts(from:into:depth:maxDepth:childCap:)` | 受限的 AX 子树文本收集，深度 ≤3、每层 ≤8 子节点 |
 
 ### `AppDelegate` 关键方法
 
 | 行号 | 方法 | 用途 |
 |---|---|---|
-| [L431-L458](Sources/DoubaoInputIndicator.swift#L431) | `applicationDidFinishLaunching` | 装事件 tap、装权限、起 0.3s 主轮询 timer |
-| [L506-L554](Sources/DoubaoInputIndicator.swift#L506) | `installEventTap` | 装 CGEvent listen-only tap（要 Input Monitoring 权限） |
-| [L568-L582](Sources/DoubaoInputIndicator.swift#L568) | `installGlobalMonitor` | NSEvent 全局监听 fallback |
-| [L591-L646](Sources/DoubaoInputIndicator.swift#L591) | `handle(event:)` / `handle(type:event:)` | 把 NSEvent / CGEvent 路由到 keyDown / mouseDown / flagsChanged |
-| [L653-L725](Sources/DoubaoInputIndicator.swift#L653) | `pollCandidateWindow` | **每 0.3s 调一次**，触发指示器窗 AX 读取与候选窗校准 |
-| [L768-L811](Sources/DoubaoInputIndicator.swift#L768) | `noteAlphaKeyDown` | 累计 alpha 键计数，安排 0.25s 后的延迟候选窗检查 |
-| [L814-L854](Sources/DoubaoInputIndicator.swift#L814) | `performCandidateWindowCheck` | 候选窗看到 → 中文。**注意：候选窗没看到不会推断英文**（见 §3） |
-| [L1010-L1156](Sources/DoubaoInputIndicator.swift#L1010) | `handleFlagsChanged` / `handleShiftKeyChange` / `finishShiftTap` | Shift 翻转的完整状态机 |
-| [L1145-L1156](Sources/DoubaoInputIndicator.swift#L1145) | `schedulePostShiftVerification` | Shift 后 0.15 / 0.4 / 0.7 秒各跑一次 `pollCandidateWindow`，捕获指示器窗 |
-| [L1176-L1190](Sources/DoubaoInputIndicator.swift#L1176) | `markTargetModeUnknown` | 失去信心时清空状态，显示 🫥 |
-| [L1236-L1351](Sources/DoubaoInputIndicator.swift#L1236) | `rebuildMenu` | 菜单完整重建（每次状态变化或菜单将打开时） |
+| [L568](Sources/DoubaoInputIndicator.swift#L568) | `applicationDidFinishLaunching` | 装事件 tap、装权限、起 0.3s 主轮询 timer |
+| [L641](Sources/DoubaoInputIndicator.swift#L641) | `installEventTap` | 装 CGEvent listen-only tap（要 Input Monitoring 权限） |
+| [L713](Sources/DoubaoInputIndicator.swift#L713) | `installGlobalMonitor` | NSEvent 全局监听 fallback |
+| [L736](Sources/DoubaoInputIndicator.swift#L736) | `handle(event:)` / `handle(snapshot:)` | 把 NSEvent / CGEvent 路由到 keyDown / mouseDown / flagsChanged |
+| [L802](Sources/DoubaoInputIndicator.swift#L802) | `pollCandidateWindow` | **每 0.3s 调一次**，触发指示器窗 AX 读取与候选窗校准 |
+| [L930](Sources/DoubaoInputIndicator.swift#L930) | `noteAlphaKeyDown` | 累计 alpha 键计数，安排 0.25s 后的延迟候选窗检查 |
+| [L976](Sources/DoubaoInputIndicator.swift#L976) | `performCandidateWindowCheck` | 候选窗看到 → 中文。**注意：候选窗没看到不会推断英文**（见 §3） |
+| [L1220](Sources/DoubaoInputIndicator.swift#L1220) | `handleFlagsChanged` / `handleShiftKeyChange` / `finishShiftTap` | Shift 翻转的完整状态机 |
+| [L1365](Sources/DoubaoInputIndicator.swift#L1365) | `schedulePostShiftVerification` | Shift 后 0.15 / 0.4 / 0.7 秒各跑一次 `pollCandidateWindow`，捕获指示器窗 |
+| [L1379](Sources/DoubaoInputIndicator.swift#L1379) | `markTargetModeUnknown` | 失去信心时清空状态，显示未知图标 |
+| [L1417-L1435](Sources/DoubaoInputIndicator.swift#L1417) | `updateStatusItem` | 按当前状态更新单色模板图标和 tooltip |
+| [L1448-L1572](Sources/DoubaoInputIndicator.swift#L1448) | `rebuildMenu` | 菜单完整重建（每次状态变化或菜单将打开时） |
 
 ### 两个变体的差异点
 
-整个项目只有 [L84-L102](Sources/DoubaoInputIndicator.swift#L84) 一处 `#if WETYPE` 分支：
+整个项目只有 [L201-L223](Sources/DoubaoInputIndicator.swift#L201) 一处 `#if WETYPE` 分支：
 
 | 字段 | 豆包 | 微信 |
 |---|---|---|
@@ -122,6 +126,10 @@ input-indicator/
 | `logFileName` | `DoubaoInputIndicator.log` | `WeTypeInputIndicator.log` |
 
 [build.sh](build.sh) 通过 `-D WETYPE` 切换，编译两份 universal binary。
+
+状态栏图标由 `StatusIconRenderer` 用 `NSBezierPath` 绘制为 18×18 的矢量
+`NSImage`，并设置 `isTemplate = true`。AppKit 会根据菜单栏明暗自动为模板
+图像着色，因此无需维护明暗两套位图，也不提供图标样式切换。
 
 ---
 
@@ -145,8 +153,8 @@ input-indicator/
 
 豆包 / 微信在按 Shift 切换模式时会弹一个约 25×28 pt 的小提示窗，里
 面画一个「中」或「英」字符。读取流程见
-[`pollCandidateWindow`](Sources/DoubaoInputIndicator.swift#L653) →
-[`recognizeModeFromIndicatorRect`](Sources/DoubaoInputIndicator.swift#L292)：
+[`pollCandidateWindow`](Sources/DoubaoInputIndicator.swift#L802) →
+[`recognizeModeFromIndicatorRect`](Sources/DoubaoInputIndicator.swift#L413)：
 
 1. 每 0.3s 用 `CGWindowListCopyWindowInfo` 扫描 IME 进程的高 layer
    窗口（layer ≥ `2_147_483_000`，Doubao 实测用 `2_147_483_628`）
@@ -169,7 +177,7 @@ input-indicator/
 
 #### 第二层：候选词窗口可见性（仅作中文正向证据）
 
-候选词面板可见时设为中文。判定条件（[L233-L237](Sources/DoubaoInputIndicator.swift#L233)）：
+候选词面板可见时设为中文。判定条件（[L337-L340](Sources/DoubaoInputIndicator.swift#L337)）：
 
 - 高 layer（≥ `2_147_483_000`）窗口
 - 高度 ≥ 40 pt 的"高面板"，**或**
@@ -188,8 +196,8 @@ input-indicator/
 
 当模式已经为已知值，并且观察到一次干净的独立 Shift 按下与抬起，则
 翻转。完整状态机在
-[`handleShiftKeyChange`](Sources/DoubaoInputIndicator.swift#L1020) →
-[`finishShiftTap`](Sources/DoubaoInputIndicator.swift#L1052)。
+[`handleShiftKeyChange`](Sources/DoubaoInputIndicator.swift#L1230) →
+[`finishShiftTap`](Sources/DoubaoInputIndicator.swift#L1273)。
 
 要求：
 
@@ -203,14 +211,14 @@ input-indicator/
 
 - 同时挂 `CGEvent.tapCreate(..., .listenOnly, ...)` 和
   `NSEvent.addGlobalMonitorForEvents(...)`，前者优先后者作降级，避免
-  双重计数（[`installGlobalMonitor`](Sources/DoubaoInputIndicator.swift#L568) 仅在 event tap 失败时启用）
+  双重计数（[`installGlobalMonitor`](Sources/DoubaoInputIndicator.swift#L713) 仅在 event tap 失败时启用）
 - 1 秒启动忽略窗（`ignoreEventsUntil`），跳过启动瞬间的余留 modifier 状态
-- Shift 翻转后立即调度 0.15s / 0.4s / 0.7s 三次"验证 burst"（[`schedulePostShiftVerification`](Sources/DoubaoInputIndicator.swift#L1145)）重新跑 `pollCandidateWindow`，捕获 IME 在模式切换瞬间弹出的指示器窗
+- Shift 翻转后立即调度 0.15s / 0.4s / 0.7s 三次"验证 burst"（[`schedulePostShiftVerification`](Sources/DoubaoInputIndicator.swift#L1365)）重新跑 `pollCandidateWindow`，捕获 IME 在模式切换瞬间弹出的指示器窗
 - 翻转后 `autoCalibrationCooldown` (2.0s) 内禁用候选窗 polling 校准，避免残留候选窗瞬时把状态又改回去
 
 ### 3.3 何时进入「未知」状态
 
-[`markTargetModeUnknown`](Sources/DoubaoInputIndicator.swift#L1176) 会被以下情况触发：
+[`markTargetModeUnknown`](Sources/DoubaoInputIndicator.swift#L1379) 会被以下情况触发：
 
 - 启动忽略窗内出现 Shift（可能漏掉一次切换）
 - 一次独立 Shift 按下持续过长（用户可能挂着 Shift 改主意了）

@@ -10,16 +10,16 @@ private enum DisplayMode {
     case unknown
     case nonTarget
 
-    var title: String {
+    var iconKind: StatusIconKind {
         switch self {
         case .chinese:
-            return "🇨🇳"
+            return .chinese
         case .english:
-            return "🇺🇸"
+            return .english
         case .unknown:
-            return "🫥"
+            return .unknown
         case .nonTarget:
-            return "🤐"
+            return .nonTarget
         }
     }
 
@@ -34,6 +34,121 @@ private enum DisplayMode {
         case .nonTarget:
             return "非目标输入法"
         }
+    }
+}
+
+private enum StatusIconKind: CaseIterable {
+    case chinese
+    case english
+    case unknown
+    case nonTarget
+    case permissionMissing
+}
+
+private enum StatusIconRenderer {
+    private static let canvasSize = NSSize(width: 18, height: 18)
+    private static let images: [StatusIconKind: NSImage] = {
+        var images: [StatusIconKind: NSImage] = [:]
+        for kind in StatusIconKind.allCases {
+            let image = NSImage(size: canvasSize, flipped: false) { _ in
+                draw(kind)
+                return true
+            }
+            // 模板图像由系统根据菜单栏明暗自动着色
+            image.isTemplate = true
+            images[kind] = image
+        }
+        return images
+    }()
+
+    static func image(for kind: StatusIconKind) -> NSImage {
+        images[kind]!
+    }
+
+    private static func draw(_ kind: StatusIconKind) {
+        NSColor.black.setStroke()
+        NSColor.black.setFill()
+
+        let tile = NSBezierPath(
+            roundedRect: NSRect(x: 1.5, y: 1.5, width: 15, height: 15),
+            xRadius: 4.2,
+            yRadius: 4.2
+        )
+        stroke(tile, width: 1.55)
+
+        switch kind {
+        case .chinese:
+            let box = NSBezierPath(
+                roundedRect: NSRect(x: 5.4, y: 18 - 11.65, width: 7.2, height: 6.4),
+                xRadius: 0.9,
+                yRadius: 0.9
+            )
+            stroke(box, width: 1.65)
+            strokeLine(from: (9, 3.7), to: (9, 14.35), width: 1.65)
+        case .english:
+            let glyph = NSBezierPath()
+            glyph.move(to: point(9, 4.15))
+            glyph.line(to: point(5.05, 13.95))
+            glyph.move(to: point(9, 4.15))
+            glyph.line(to: point(12.95, 13.95))
+            glyph.move(to: point(6.45, 10.7))
+            glyph.line(to: point(11.55, 10.7))
+            stroke(glyph, width: 1.75)
+        case .unknown:
+            let glyph = NSBezierPath()
+            glyph.move(to: point(6.25, 6.75))
+            glyph.curve(
+                to: point(9.05, 4.45),
+                controlPoint1: point(6.3, 5.45),
+                controlPoint2: point(7.45, 4.45)
+            )
+            glyph.curve(
+                to: point(11.75, 6.7),
+                controlPoint1: point(10.65, 4.45),
+                controlPoint2: point(11.75, 5.35)
+            )
+            glyph.curve(
+                to: point(9, 10.45),
+                controlPoint1: point(11.75, 8.35),
+                controlPoint2: point(9, 8.85)
+            )
+            glyph.line(to: point(9, 11.1))
+            stroke(glyph, width: 1.75)
+            fillDot(atTopY: 13.35, diameter: 2.05)
+        case .nonTarget:
+            strokeLine(from: (5.35, 9), to: (12.65, 9), width: 1.9)
+        case .permissionMissing:
+            strokeLine(from: (9, 4.3), to: (9, 10.05), width: 1.9)
+            fillDot(atTopY: 13.15, diameter: 2.15)
+        }
+    }
+
+    private static func point(_ x: CGFloat, _ topY: CGFloat) -> NSPoint {
+        NSPoint(x: x, y: canvasSize.height - topY)
+    }
+
+    private static func strokeLine(from: (CGFloat, CGFloat), to: (CGFloat, CGFloat), width: CGFloat) {
+        let path = NSBezierPath()
+        path.move(to: point(from.0, from.1))
+        path.line(to: point(to.0, to.1))
+        stroke(path, width: width)
+    }
+
+    private static func stroke(_ path: NSBezierPath, width: CGFloat) {
+        path.lineWidth = width
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        path.stroke()
+    }
+
+    private static func fillDot(atTopY topY: CGFloat, diameter: CGFloat) {
+        let rect = NSRect(
+            x: 9 - diameter / 2,
+            y: canvasSize.height - topY - diameter / 2,
+            width: diameter,
+            height: diameter
+        )
+        NSBezierPath(ovalIn: rect).fill()
     }
 }
 
@@ -367,7 +482,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
     private var eventRunLoopSource: CFRunLoopSource?
     private var globalFlagsMonitor: Any?
     private var menuIsOpen = false
-    private var lastRenderedTitle = ""
+    private var lastRenderedIconKind: StatusIconKind?
     private var lastRenderedTooltip = ""
     private var logDirectoryCreated = false
 
@@ -455,10 +570,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         ignoreEventsUntil = CFAbsoluteTimeGetCurrent() + 1.0
         log("launch app=\(Bundle.main.bundlePath)")
 
-        if let button = statusItem.button {
-            button.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .semibold)
-            button.alignment = .center
-        }
         menu.delegate = self
         statusItem.menu = menu
 
@@ -522,7 +633,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         log("listen access granted=\(listenAccessGranted)")
 
         if wasUsable != inputMonitoringUsable {
-            updateTitle()
+            updateStatusItem()
             rebuildMenu()
         }
     }
@@ -571,7 +682,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
             eventTapActive = false
             log("event tap create failed")
             rebuildMenu()
-            updateTitle()
+            updateStatusItem()
             return
         }
 
@@ -584,7 +695,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         eventTapActive = true
         log("event tap active")
         rebuildMenu()
-        updateTitle()
+        updateStatusItem()
     }
 
     private func removeEventTap() {
@@ -757,7 +868,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                     targetModeKnown = true
                     UserDefaults.standard.set(targetModeChinese, forKey: appConfig.modeStateKey)
                     log("auto-calibrate mode=中文 old=\(oldMode) trigger=indicator-ax text=\(detail)")
-                    updateTitle()
+                    updateStatusItem()
                     rebuildMenuIfOpen()
                 } else {
                     log("indicator-ax confirmed mode=中文 text=\(detail)")
@@ -772,7 +883,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                     targetModeKnown = true
                     UserDefaults.standard.set(targetModeChinese, forKey: appConfig.modeStateKey)
                     log("auto-calibrate mode=英文 old=\(oldMode) trigger=indicator-ax text=\(detail)")
-                    updateTitle()
+                    updateStatusItem()
                     rebuildMenuIfOpen()
                 } else {
                     log("indicator-ax confirmed mode=英文 text=\(detail)")
@@ -798,7 +909,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 UserDefaults.standard.set(targetModeChinese, forKey: appConfig.modeStateKey)
                 lastAutoCalibrationAt = now
                 log("auto-calibrate mode=中文 old=\(oldMode) trigger=candidate-window-visible source=poll")
-                updateTitle()
+                updateStatusItem()
                 rebuildMenuIfOpen()
             }
         }
@@ -899,7 +1010,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 UserDefaults.standard.set(targetModeChinese, forKey: appConfig.modeStateKey)
                 lastAutoCalibrationAt = now
                 log("auto-calibrate mode=中文 old=\(oldMode) trigger=candidate-window-visible source=keydown keys=\(keysTyped)")
-                updateTitle()
+                updateStatusItem()
                 rebuildMenuIfOpen()
             }
         } else {
@@ -943,7 +1054,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         // observed CGEvent removes it again to avoid double-counting Shift.
         installGlobalMonitor()
 
-        updateTitle()
+        updateStatusItem()
         rebuildMenu()
     }
 
@@ -1013,10 +1124,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
                 attemptAutoSwitchToTarget(reason: "source-changed-away")
             }
 
-            updateTitle()
+            updateStatusItem()
             rebuildMenuIfOpen()
         } else {
-            updateTitle()
+            updateStatusItem()
         }
     }
 
@@ -1100,6 +1211,10 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         }
 
         return .nonTarget
+    }
+
+    private var statusIconKind: StatusIconKind {
+        needsInputMonitoringPermission ? .permissionMissing : displayMode.iconKind
     }
 
     private func handleFlagsChanged(_ event: NSEvent) {
@@ -1220,7 +1335,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         guard targetModeKnown else {
             log("shift observed source=\(source) reason=unknown-mode-needs-calibration")
-            updateTitle()
+            updateStatusItem()
             rebuildMenuIfOpen()
             schedulePostShiftVerification()
             return
@@ -1234,7 +1349,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         // the mode we just set.
         lastAutoCalibrationAt = now
         log("shift toggled source=\(source) mode=\(displayMode.detail)")
-        updateTitle()
+        updateStatusItem()
         rebuildMenuIfOpen()
         schedulePostShiftVerification()
     }
@@ -1273,7 +1388,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         // can kick in immediately once the user starts typing.
         lastAutoCalibrationAt = 0
         log("mode marked unknown reason=\(reason)")
-        updateTitle()
+        updateStatusItem()
         rebuildMenuIfOpen()
     }
 
@@ -1299,17 +1414,23 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         lastShiftEventAt = 0
     }
 
-    private func updateTitle() {
-        let title = needsInputMonitoringPermission ? "🥶" : displayMode.title
+    private func updateStatusItem() {
+        let kind = statusIconKind
         let tooltip = tooltipText()
 
-        guard title != lastRenderedTitle || tooltip != lastRenderedTooltip else {
+        guard kind != lastRenderedIconKind || tooltip != lastRenderedTooltip else {
             return
         }
 
-        statusItem.button?.title = title
-        statusItem.button?.toolTip = tooltip
-        lastRenderedTitle = title
+        if let button = statusItem.button {
+            button.title = ""
+            button.image = StatusIconRenderer.image(for: kind)
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
+            button.toolTip = tooltip
+        }
+
+        lastRenderedIconKind = kind
         lastRenderedTooltip = tooltip
     }
 
@@ -1459,13 +1580,13 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
     @objc private func calibrateChinese() {
         setTargetMode(chinese: true, reason: "manual calibration")
-        updateTitle()
+        updateStatusItem()
         rebuildMenu()
     }
 
     @objc private func calibrateEnglish() {
         setTargetMode(chinese: false, reason: "manual calibration")
-        updateTitle()
+        updateStatusItem()
         rebuildMenu()
     }
 
@@ -1475,7 +1596,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
         if !eventTapActive || !listenAccessGranted {
             installGlobalMonitor()
         }
-        updateTitle()
+        updateStatusItem()
         rebuildMenu()
     }
 
@@ -1648,7 +1769,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate
 
         observedInputEvent = true
         log("input monitoring observed event source=\(source)")
-        updateTitle()
+        updateStatusItem()
         rebuildMenuIfOpen()
     }
 
